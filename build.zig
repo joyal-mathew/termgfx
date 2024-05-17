@@ -38,6 +38,11 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    exe.addIncludePath(.{ .path = "stb" });
+    exe.addIncludePath(.{ .path = "/usr/include/x86_64-linux-gnu" });
+    exe.addLibraryPath(.{ .path = "bin" });
+    exe.linkSystemLibrary("stbimage");
+    exe.linkSystemLibrary("stbimageresize");
     exe.linkLibC();
 
     // This declares intent for the executable to be installed into the
