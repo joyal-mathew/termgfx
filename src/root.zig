@@ -99,8 +99,6 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         mean_a: Color = Color { .r = 85, .g = 85, .b = 85 },
         mean_b: Color = Color { .r = 170, .g = 170, .b = 170 },
 
-        do_blend: bool = false,
-
         pub fn init(allocator: Allocator) !Self {
             const bytes_size = try term.get_size();
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
@@ -247,34 +245,16 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 }
             }
 
-            var fg_payload: *BoundedArray(Position, 8) = undefined;
-            var bg_payload: *BoundedArray(Position, 8) = undefined;
-            var fg_color: Color = undefined;
-            var bg_color: Color = undefined;
-
-            if (a_pixels.len < b_pixels.len) {
-                fg_payload = &a_pixels;
-                bg_payload = &b_pixels;
-                fg_color = self.mean_a;
-                bg_color = self.mean_b;
-            }
-            else {
-                fg_payload = &b_pixels;
-                bg_payload = &a_pixels;
-                fg_color = self.mean_b;
-                bg_color = self.mean_a;
+            for (a_pixels.slice()) |pos| {
+                self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel { .present = self.mean_a };
             }
 
-            for (fg_payload.slice()) |pos| {
-                self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel { .present = fg_color };
-            }
-
-            for (bg_payload.slice()) |pos| {
+            for (b_pixels.slice()) |pos| {
                 self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel.absent;
             }
 
-            try self.bytes.appendSlice(&ansi.rgb(fg_color.r, fg_color.g, fg_color.b, ansi.Element.fg));
-            try self.bytes.appendSlice(&ansi.rgb(bg_color.r, bg_color.g, bg_color.b, ansi.Element.bg));
+            try self.bytes.appendSlice(&ansi.rgb(self.mean_a.r, self.mean_a.g, self.mean_a.b, ansi.Element.fg));
+            try self.bytes.appendSlice(&ansi.rgb(self.mean_b.r, self.mean_b.g, self.mean_b.b, ansi.Element.bg));
         }
 
         pub fn render(self: *Self) !void {
