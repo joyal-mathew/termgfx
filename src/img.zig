@@ -57,7 +57,7 @@ pub fn run(term: anytype, logger: *Logger, imgpath: []const u8) !void {
     const start = try Instant.now();
     try term.render();
     const elapsed = (try Instant.now()).since(start);
-    try logger.log("[TIME]\t{} ms", .{elapsed / 1000});
+    try logger.log("[TIME]\t{} ms", .{elapsed / 1000000});
 
     c.free(img);
 
