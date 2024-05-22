@@ -67,7 +67,7 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
             }
         }
         else {
-            try logger.log("Other stream found", .{});
+            try logger.log("[INFO]\tOther stream found", .{});
         }
     }
 
@@ -83,13 +83,11 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
     var frame = try ptrCheck(c.av_frame_alloc());
     var packet = try ptrCheck(c.av_packet_alloc());
 
-    var num_to_process: i8 = 8;
     var start = try Instant.now();
 
     while (c.av_read_frame(fmt_context, packet) >= 0) {
         if (packet.*.stream_index == video_stream_i) {
-            try process_packet(term, logger, packet, codec_context, frame);
-            try logger.log("[INFO]\tProcessed a packet", .{});
+            try process_packet(term, packet, codec_context, frame);
 
             while (true) {
                 const end = try Instant.now();
@@ -101,12 +99,7 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
                     break;
                 }
 
-                std.time.sleep(std.time.ns_per_s * 4);
-            }
-
-            num_to_process -= 1;
-            if (num_to_process <= 0) {
-                break;
+                std.time.sleep(std.time.ns_per_us);
             }
         }
 
@@ -119,26 +112,32 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
     c.avcodec_free_context(&codec_context);
 }
 
-fn valueToRgb(allocator: Allocator, values: [*c]u8, length: usize) ![]u8 {
-    const rgbs = try allocator.alloc(u8, length * 3);
-    for (rgbs, 0..) |*v, i| {
-        v.* = values[i / 3];
+fn valueToRgb(allocator: Allocator, values: [*c]u8, width: usize, height: usize, stride: usize) ![]u8 {
+    const rgbs = try allocator.alloc(u8, width * height * 3);
+    for (0..height) |row| {
+        for (0..width) |col| {
+            const i = row * width + col;
+            const v = values[row * stride + col];
+            rgbs[i * 3 + 0] = v;
+            rgbs[i * 3 + 1] = v;
+            rgbs[i * 3 + 2] = v;
+        }
     }
     return rgbs;
 }
 
-fn process_packet(term: anytype, logger: *Logger, packet: [*c]c.AVPacket, codec_context: [*c]c.AVCodecContext, frame: [*c]c.AVFrame) !void {
+fn process_packet(term: anytype, packet: [*c]c.AVPacket, codec_context: [*c]c.AVCodecContext, frame: [*c]c.AVFrame) !void {
     var response = try checkNeg(c.avcodec_send_packet(codec_context, packet));
 
     while (true) {
-        const x = c.avcodec_receive_frame(codec_context, frame);
-        try logger.log("[X]\t{}", .{x});
-        response = x;
+        response = c.avcodec_receive_frame(codec_context, frame);
         if (response == c.AVERROR(c.EAGAIN) or response == c.AVERROR_EOF) {
             break;
         }
+        _ = try checkNeg(response);
 
-        const rgb = try valueToRgb(term.allocator, frame.*.data[0], @intCast(frame.*.width * frame.*.height));
+        const rgb = try valueToRgb(term.allocator, frame.*.data[0], @intCast(frame.*.width), @intCast(frame.*.height), @intCast(frame.*.linesize[0]));
+        defer term.allocator.free(rgb);
         img.drawImgScaled(term, rgb.ptr, frame.*.width, frame.*.height);
         try term.render();
     }

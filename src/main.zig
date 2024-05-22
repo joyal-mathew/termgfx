@@ -2,7 +2,7 @@ const std = @import("std");
 const root = @import("root.zig");
 const gol = @import("gol.zig");
 const img = @import("img.zig");
-// const vid = @import("vid.zig");
+const vid = @import("vid.zig");
 
 const Logger = @import("Logger.zig");
 
@@ -12,6 +12,7 @@ const Color = root.Color;
 
 const Error = error {
     NoCommand,
+    UnknownCommand,
     NoImage,
 };
 
@@ -37,9 +38,12 @@ pub fn main() !void {
         try img.run(&term, &logger, arg orelse return Error.NoImage);
     }
     else if (std.mem.eql(u8, cmd, "vid")) {
-        // var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator);
-        // defer term.deinit();
-        // errdefer term.deinit();
-        // try vid.run(&term, &logger, arg orelse return Error.NoImage);
+        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator);
+        defer term.deinit();
+        errdefer term.deinit();
+        try vid.run(&term, &logger, arg orelse return Error.NoImage);
+    }
+    else {
+        return Error.UnknownCommand;
     }
 }
