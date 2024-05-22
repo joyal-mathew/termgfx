@@ -80,6 +80,9 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
     _ = try checkNeg(c.avcodec_parameters_to_context(codec_context, codec_params));
     _ = try checkNeg(c.avcodec_open2(codec_context, codec, 0));
 
+    const resized = img.getScaledImgSize(@intCast(codec_context.*.width), @intCast(codec_context.*.height), term.size.cols, term.size.rows);
+    const sws_context = c.sws_getContext(codec_context.*.width, codec_context.*.height, codec_context.*.pix_fmt, @intCast(resized.width), @intCast(resized.height), c.AV_PIX_FMT_RGB24, c.SWS_BILINEAR, 0, 0, 0) orelse @panic("");
+
     var frame = try ptrCheck(c.av_frame_alloc());
     var packet = try ptrCheck(c.av_packet_alloc());
 
@@ -87,7 +90,7 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
 
     while (c.av_read_frame(fmt_context, packet) >= 0) {
         if (packet.*.stream_index == video_stream_i) {
-            try process_packet(term, packet, codec_context, frame);
+            try process_packet(term, packet, codec_context, sws_context, resized, frame);
 
             while (true) {
                 const end = try Instant.now();
@@ -110,23 +113,42 @@ pub fn run(term: anytype, logger: *Logger, filename: [:0]const u8) !void {
     c.av_packet_free(&packet);
     c.av_frame_free(&frame);
     c.avcodec_free_context(&codec_context);
+    c.sws_freeContext(sws_context);
 }
 
-fn valueToRgb(allocator: Allocator, values: [*c]u8, width: usize, height: usize, stride: usize) ![]u8 {
-    const rgbs = try allocator.alloc(u8, width * height * 3);
-    for (0..height) |row| {
-        for (0..width) |col| {
-            const i = row * width + col;
-            const v = values[row * stride + col];
-            rgbs[i * 3 + 0] = v;
-            rgbs[i * 3 + 1] = v;
-            rgbs[i * 3 + 2] = v;
+pub fn drawImage(term: anytype, image: [*c]u8, resized: img.ImageSize) void {
+    const offset_x = (term.size.cols - resized.width) / 2;
+    const offset_y = (term.size.rows - resized.height) / 2;
+
+    for (term.buffer) |*p| {
+        p.* = Pixel.absent;
+    }
+
+    for (0..resized.width) |x| {
+        for (0..resized.height) |y| {
+            const i = x + y * resized.width;
+            const j = (x + offset_x) + (y + offset_y) * term.size.cols;
+            term.buffer[j] = Pixel { .present = Color { .r = image[i * 3], .g = image[i * 3 + 1], .b = image[i * 3 + 2] } };
         }
     }
-    return rgbs;
 }
 
-fn process_packet(term: anytype, packet: [*c]c.AVPacket, codec_context: [*c]c.AVCodecContext, frame: [*c]c.AVFrame) !void {
+fn renderFrame(term: anytype, frame: [*c]c.AVFrame, sws_context: *c.SwsContext, resized: img.ImageSize, height: c_int) !void {
+    var frame_rgb = c.av_frame_alloc();
+    const frame_size = c.av_image_get_buffer_size(c.AV_PIX_FMT_RGB24, @intCast(resized.width), @intCast(resized.height), 1);
+    const frame_buffer: [*c]u8 = @ptrCast(c.av_malloc(@intCast(frame_size)));
+    defer c.av_frame_free(&frame_rgb);
+
+    frame_rgb.*.width = @intCast(resized.width);
+    frame_rgb.*.height = @intCast(resized.height);
+
+    _ = try checkNeg(c.av_image_fill_arrays(&frame_rgb.*.data, &frame_rgb.*.linesize, frame_buffer, c.AV_PIX_FMT_RGB24, frame_rgb.*.width, frame_rgb.*.height, 1));
+    _ = try checkNeg(c.sws_scale(sws_context, &frame.*.data, &frame.*.linesize, 0, height, &frame_rgb.*.data, &frame_rgb.*.linesize));
+    drawImage(term, frame_rgb.*.data[0], resized);
+    try term.render();
+}
+
+fn process_packet(term: anytype, packet: [*c]c.AVPacket, codec_context: [*c]c.AVCodecContext, sws_context: *c.SwsContext, resized: img.ImageSize, frame: [*c]c.AVFrame) !void {
     var response = try checkNeg(c.avcodec_send_packet(codec_context, packet));
 
     while (true) {
@@ -135,10 +157,6 @@ fn process_packet(term: anytype, packet: [*c]c.AVPacket, codec_context: [*c]c.AV
             break;
         }
         _ = try checkNeg(response);
-
-        const rgb = try valueToRgb(term.allocator, frame.*.data[0], @intCast(frame.*.width), @intCast(frame.*.height), @intCast(frame.*.linesize[0]));
-        defer term.allocator.free(rgb);
-        img.drawImgScaled(term, rgb.ptr, frame.*.width, frame.*.height);
-        try term.render();
+        try renderFrame(term, frame, sws_context, resized, codec_context.*.height);
     }
 }

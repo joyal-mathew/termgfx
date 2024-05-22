@@ -10,37 +10,48 @@ const TermGfx = root.TermGfx;
 const Pixel = root.Pixel;
 const Color = root.Color;
 
-pub fn drawImgScaled(term: anytype, img: [*c]u8, width: c_int, height: c_int) void {
-    const img_aspect_ratio = @as(f64, @floatFromInt(width)) / @as(f64, @floatFromInt(height));
-    const term_aspect_ratio = @as(f64, @floatFromInt(term.size.cols)) / @as(f64, @floatFromInt(term.size.rows));
+pub const ImageSize = struct {
+    width: usize,
+    height: usize,
+};
 
-    var resized_width: u32 = undefined;
-    var resized_height: u32 = undefined;
+pub fn getScaledImgSize(src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) ImageSize {
+    const src_aspect_ratio = @as(f64, @floatFromInt(src_w)) / @as(f64, @floatFromInt(src_h));
+    const dst_aspect_ratio = @as(f64, @floatFromInt(dst_w)) / @as(f64, @floatFromInt(dst_h));
 
-    if (img_aspect_ratio < term_aspect_ratio) {
-        resized_height = term.size.rows;
-        resized_width = @intFromFloat(@as(f64, @floatFromInt(resized_height)) * img_aspect_ratio);
+    var resized_width: usize = undefined;
+    var resized_height: usize = undefined;
+
+    if (src_aspect_ratio < dst_aspect_ratio) {
+        resized_height = dst_h;
+        resized_width = @intFromFloat(@as(f64, @floatFromInt(resized_height)) * src_aspect_ratio);
     }
     else {
-        resized_width = term.size.cols;
-        resized_height = @intFromFloat(@as(f64, @floatFromInt(resized_width)) / img_aspect_ratio);
+        resized_width = dst_w;
+        resized_height = @intFromFloat(@as(f64, @floatFromInt(resized_width)) / src_aspect_ratio);
     }
 
-    const offset_x = (term.size.cols - resized_width) / 2;
-    const offset_y = (term.size.rows - resized_height) / 2;
+    return ImageSize { .width = resized_width, .height = resized_height };
+}
 
-    const resized = c.stbir_resize_uint8_linear(img, width, height, 3 * width, 0, @intCast(resized_width), @intCast(resized_height), @intCast(3 * resized_width), c.STBIR_RGB);
-    defer c.free(resized);
+pub fn drawImgScaled(term: anytype, img: [*c]u8, width: c_int, height: c_int) void {
+    const resized = getScaledImgSize(@intCast(width), @intCast(height), term.size.cols, term.size.rows);
+
+    const offset_x = (term.size.cols - resized.width) / 2;
+    const offset_y = (term.size.rows - resized.height) / 2;
+
+    const resized_img = c.stbir_resize_uint8_linear(img, width, height, 3 * width, 0, @intCast(resized.width), @intCast(resized.height), @intCast(3 * resized.width), c.STBIR_RGB);
+    defer c.free(resized_img);
 
     for (term.buffer) |*p| {
         p.* = Pixel.absent;
     }
 
-    for (0..resized_width) |x| {
-        for (0..resized_height) |y| {
-            const i = x + y * resized_width;
+    for (0..resized.width) |x| {
+        for (0..resized.height) |y| {
+            const i = x + y * resized.width;
             const j = (x + offset_x) + (y + offset_y) * term.size.cols;
-            term.buffer[j] = Pixel { .present = Color { .r = resized[i * 3], .g = resized[i * 3 + 1], .b = resized[i * 3 + 2] } };
+            term.buffer[j] = Pixel { .present = Color { .r = resized_img[i * 3], .g = resized_img[i * 3 + 1], .b = resized_img[i * 3 + 2] } };
         }
     }
 }

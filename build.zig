@@ -46,6 +46,7 @@ pub fn build(b: *std.Build) void {
     exe.linkSystemLibrary("avutil");
     exe.linkSystemLibrary("avcodec");
     exe.linkSystemLibrary("avformat");
+    exe.linkSystemLibrary("swscale");
     exe.linkLibC();
 
     // This declares intent for the executable to be installed into the
