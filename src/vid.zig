@@ -138,6 +138,7 @@ fn renderFrame(term: anytype, frame: [*c]c.AVFrame, sws_context: *c.SwsContext, 
     const frame_size = c.av_image_get_buffer_size(c.AV_PIX_FMT_RGB24, @intCast(resized.width), @intCast(resized.height), 1);
     const frame_buffer: [*c]u8 = @ptrCast(c.av_malloc(@intCast(frame_size)));
     defer c.av_frame_free(&frame_rgb);
+    defer c.av_free(frame_buffer);
 
     frame_rgb.*.width = @intCast(resized.width);
     frame_rgb.*.height = @intCast(resized.height);
