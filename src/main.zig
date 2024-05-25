@@ -26,19 +26,19 @@ pub fn main() !void {
     const arg = args.next();
 
     if (std.mem.eql(u8, cmd, "gol")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator);
+        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, &logger);
         defer term.deinit();
         errdefer term.deinit();
         try gol.run(&term, &logger);
     }
     else if (std.mem.eql(u8, cmd, "img")) {
-        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator);
+        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator, &logger);
         defer term.deinit();
         errdefer term.deinit();
         try img.run(&term, &logger, arg orelse return Error.NoImage);
     }
     else if (std.mem.eql(u8, cmd, "vid")) {
-        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator);
+        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator, &logger);
         defer term.deinit();
         errdefer term.deinit();
         try vid.run(&term, &logger, arg orelse return Error.NoImage);

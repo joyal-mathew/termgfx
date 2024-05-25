@@ -3,6 +3,8 @@ const ansi = @import("ansi.zig");
 const std = @import("std");
 const main = @import("main.zig");
 
+const Logger = @import("Logger.zig");
+
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const BoundedArray = std.BoundedArray;
@@ -78,6 +80,7 @@ pub const GfxMode = enum {
 };
 
 const MAX_BLEND_STEPS = 4;
+const COLOR_DIST_EPS = 16;
 
 pub fn TermGfx(comptime mode: GfxMode) type {
     const cols_scale = 2;
@@ -95,11 +98,9 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         buffer: []Pixel,
         bytes: ArrayList(u8),
         file: File,
+        logger: *Logger,
 
-        mean_a: Color = Color { .r = 85, .g = 85, .b = 85 },
-        mean_b: Color = Color { .r = 170, .g = 170, .b = 170 },
-
-        pub fn init(allocator: Allocator) !Self {
+        pub fn init(allocator: Allocator, logger: *Logger) !Self {
             const bytes_size = try term.get_size();
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
             try term.enter_raw();
@@ -111,6 +112,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 .buffer = try allocator.alloc(Pixel, size.rows * size.cols),
                 .bytes = ArrayList(u8).init(allocator),
                 .file = std.io.getStdOut(),
+                .logger = logger,
             };
         }
 
@@ -157,7 +159,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
             }
         }
 
-        fn two_means_step(colors: []Color, mean_a: *Color, mean_b: *Color, threshold: u8) bool {
+        fn two_means_step(colors: []Color, mean_a: *Color, mean_b: *Color) bool {
             const Cluster = struct {
                 r: u16 = 0,
                 g: u16 = 0,
@@ -174,8 +176,8 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 fn updatedMean(self: *@This(), old: Color) Color {
                     return if (self.count != 0)
                         Color { .r = @intCast(self.r / self.count),
-                               .g = @intCast(self.g / self.count),
-                               .b = @intCast(self.b / self.count) }
+                                .g = @intCast(self.g / self.count),
+                                .b = @intCast(self.b / self.count) }
                     else
                         old;
                 }
@@ -195,12 +197,27 @@ pub fn TermGfx(comptime mode: GfxMode) type {
 
             const new_mean_a = cluster_a.updatedMean(mean_a.*);
             const new_mean_b = cluster_b.updatedMean(mean_b.*);
-            const result = new_mean_a.distanceSq(mean_a.*) <= threshold and new_mean_b.distanceSq(mean_b.*) <= threshold;
+            const result = new_mean_a.distanceSq(mean_a.*) <= COLOR_DIST_EPS and new_mean_b.distanceSq(mean_b.*) <= COLOR_DIST_EPS;
 
             mean_a.* = new_mean_a;
             mean_b.* = new_mean_b;
 
             return result;
+        }
+
+        fn two_means_cluster(colors: []Color, mean_a: *Color, mean_b: *Color) usize {
+            for (0..MAX_BLEND_STEPS) |_| {
+                if (Self.two_means_step(colors, mean_a, mean_b)) {
+                    break;
+                }
+            }
+
+            var cost: usize = 0;
+            for (colors) |color| {
+                cost += @min(color.distanceSq(mean_a.*), color.distanceSq(mean_b.*));
+            }
+
+            return cost;
         }
 
         fn blend(self: *Self, row: usize, col: usize) !void {
@@ -220,41 +237,49 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 }
             }
 
-            for (0..MAX_BLEND_STEPS) |_| {
-                if (Self.two_means_step(colors.slice(), &self.mean_a, &self.mean_b, 16)) {
-                    break;
+            var min_cost = -%@as(usize, 1);
+            var mean_a: Color = undefined;
+            var mean_b: Color = undefined;
+
+            for (0..colors.len) |i| {
+                for (i + 1 .. colors.len) |j| {
+                    var mean_a_i = colors.buffer[i];
+                    var mean_b_i = colors.buffer[j];
+                    const cost = Self.two_means_cluster(colors.slice(), &mean_a_i, &mean_b_i);
+
+                    if (cost < min_cost) {
+                        min_cost = cost;
+                        mean_a = mean_a_i;
+                        mean_b = mean_b_i;
+                    }
                 }
             }
 
             var a_pixels = try BoundedArray(Position, 8).init(0);
             var b_pixels = try BoundedArray(Position, 8).init(0);
 
-            for (0..rows_scale) |r_off| {
-                for (0..cols_scale) |c_off| {
-                    const color = switch (self.index(row * rows_scale + r_off, col * cols_scale + c_off).*) {
-                        .present => |color| color,
-                        .absent => Color { .r = 0, .g = 0, .b = 0 },
-                    };
+            for (colors.slice(), 0..) |color, i| {
+                const r_off = i / cols_scale;
+                const c_off = i % cols_scale;
 
-                    if (color.distanceSq(self.mean_a) < color.distanceSq(self.mean_b)) {
-                        try a_pixels.append(Position { .r = r_off, .c = c_off });
-                    }
-                    else {
-                        try b_pixels.append(Position { .r = r_off, .c = c_off });
-                    }
+                if (color.distanceSq(mean_a) < color.distanceSq(mean_b)) {
+                    try a_pixels.append(Position { .r = r_off, .c = c_off });
+                }
+                else {
+                    try b_pixels.append(Position { .r = r_off, .c = c_off });
                 }
             }
 
             for (a_pixels.slice()) |pos| {
-                self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel { .present = self.mean_a };
+                self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel { .present = mean_a };
             }
 
             for (b_pixels.slice()) |pos| {
                 self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel.absent;
             }
 
-            try self.bytes.appendSlice(&ansi.rgb(self.mean_a.r, self.mean_a.g, self.mean_a.b, ansi.Element.fg));
-            try self.bytes.appendSlice(&ansi.rgb(self.mean_b.r, self.mean_b.g, self.mean_b.b, ansi.Element.bg));
+            try self.bytes.appendSlice(&ansi.rgb(mean_a.r, mean_a.g, mean_a.b, ansi.Element.fg));
+            try self.bytes.appendSlice(&ansi.rgb(mean_b.r, mean_b.g, mean_b.b, ansi.Element.bg));
         }
 
         pub fn render(self: *Self) !void {
