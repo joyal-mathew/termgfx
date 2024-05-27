@@ -154,7 +154,10 @@ pub fn MediaPlayer(comptime Term: type) type {
 
             while (c.av_read_frame(self.fmt_context, self.packet) >= 0) {
                 if (self.packet.*.stream_index == self.video_stream_index) {
+                    const packet_start = try Instant.now();
                     try self.process_packet();
+                    const packet_end = try Instant.now();
+                    try self.logger.log("[INFO]\tDecode + Render time: {}", .{packet_end.since(packet_start) / std.time.ns_per_ms});
 
                     while (true) {
                         const end = try Instant.now();
@@ -174,6 +177,8 @@ pub fn MediaPlayer(comptime Term: type) type {
             }
 
             if (self.frame_count == 1) {
+                try self.logger.flush();
+
                 while (true) {
                     std.time.sleep(100 * std.time.ns_per_ms);
                 }
