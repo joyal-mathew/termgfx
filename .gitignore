@@ -1,8 +1,6 @@
 zig-out
 zig-cache
-bin
 data
-stb
 build.zig.zon
 log.txt
 .projectile

@@ -1,14 +1,9 @@
-const ansi = @import("ansi.zig");
 const std = @import("std");
-const cio = @cImport({
-    @cInclude("termios.h");
-    @cInclude("unistd.h");
-    @cInclude("sys/ioctl.h");
-    @cInclude("signal.h");
-});
+const ansi = @import("ansi.zig");
+const c = @import("c.zig");
 
-const TermAttrs = cio.termios;
-const WinSize = cio.winsize;
+const TermAttrs = c.termios;
+const WinSize = c.winsize;
 
 const Error = error {
     TermError,
@@ -24,12 +19,12 @@ fn sigintHandler(_: c_int) callconv(.C) void {
 pub fn enter_raw() !void {
     const file = std.io.getStdOut();
     var attrs: TermAttrs = undefined;
-    try toError(cio.tcgetattr(cio.STDIN_FILENO, &attrs));
+    try toError(c.tcgetattr(c.STDIN_FILENO, &attrs));
     oldAttrs = attrs;
-    cio.cfmakeraw(&attrs);
-    attrs.c_lflag |= cio.ISIG;
-    _ = cio.signal(cio.SIGINT, sigintHandler);
-    try toError(cio.tcsetattr(cio.STDIN_FILENO, 0, &attrs));
+    c.cfmakeraw(&attrs);
+    attrs.c_lflag |= c.ISIG;
+    _ = c.signal(c.SIGINT, sigintHandler);
+    try toError(c.tcsetattr(c.STDIN_FILENO, 0, &attrs));
     try file.writeAll(ansi.ENTER_ALTERNATE_BUFFER);
     try file.writeAll(ansi.HIDE_CURSOR);
 }
@@ -38,7 +33,7 @@ pub fn leave_raw() void {
     const file = std.io.getStdOut();
     file.writeAll(ansi.SHOW_CURSOR) catch {};
     file.writeAll(ansi.LEAVE_ALTERNATE_BUFFER) catch {};
-    _ = cio.tcsetattr(cio.STDIN_FILENO, 0, &oldAttrs);
+    _ = c.tcsetattr(c.STDIN_FILENO, 0, &oldAttrs);
 }
 
 pub const WindowSize = struct {
@@ -52,6 +47,6 @@ fn toError(result: c_int) Error!void {
 
 pub fn get_size() !WindowSize {
     var size: WinSize = undefined;
-    try toError(cio.ioctl(cio.STDOUT_FILENO, cio.TIOCGWINSZ, &size));
+    try toError(c.ioctl(c.STDOUT_FILENO, c.TIOCGWINSZ, &size));
     return WindowSize { .rows = size.ws_row, .cols = size.ws_col };
 }
