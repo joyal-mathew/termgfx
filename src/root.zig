@@ -5,6 +5,7 @@ const main = @import("main.zig");
 
 const Logger = @import("Logger.zig");
 
+const Instant = std.time.Instant;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const BoundedArray = std.BoundedArray;
@@ -88,6 +89,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         .dots => 4,
         .blocks => 3,
     };
+    const cell_size = cols_scale * rows_scale;
 
     return struct {
         const Self = @This();
@@ -226,7 +228,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 c: usize,
             };
 
-            var colors = try BoundedArray(Color, 8).init(0);
+            var colors = try BoundedArray(Color, cell_size).init(0);
 
             for (0..rows_scale) |r_off| {
                 for (0..cols_scale) |c_off| {
@@ -241,7 +243,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
             var mean_a: Color = undefined;
             var mean_b: Color = undefined;
 
-            for (0..colors.len) |i| {
+            outer: for (0..colors.len) |i| {
                 for (i + 1 .. colors.len) |j| {
                     var mean_a_i = colors.buffer[i];
                     var mean_b_i = colors.buffer[j];
@@ -252,11 +254,15 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                         mean_a = mean_a_i;
                         mean_b = mean_b_i;
                     }
+
+                    if (cost < COLOR_DIST_EPS * cell_size) {
+                        break :outer;
+                    }
                 }
             }
 
-            var a_pixels = try BoundedArray(Position, 8).init(0);
-            var b_pixels = try BoundedArray(Position, 8).init(0);
+            var a_pixels = try BoundedArray(Position, cell_size).init(0);
+            var b_pixels = try BoundedArray(Position, cell_size).init(0);
 
             for (colors.slice(), 0..) |color, i| {
                 const r_off = i / cols_scale;
@@ -284,6 +290,8 @@ pub fn TermGfx(comptime mode: GfxMode) type {
 
         pub fn render(self: *Self) !void {
             self.bytes.clearRetainingCapacity();
+
+            const start = try Instant.now();
 
             for (0..self.bytes_size.rows) |row| {
                 for (0..self.bytes_size.cols) |col| {
@@ -315,6 +323,9 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                     _ = try std.unicode.utf8Encode(sprite, try self.bytes.addManyAsSlice(try std.unicode.utf8CodepointSequenceLength(sprite)));
                 }
             }
+
+            const end = try Instant.now();
+            try self.logger.log("[INFO]\tRender time: {} ms", .{end.since(start) / std.time.ns_per_ms});
 
             try self.file.writeAll(ansi.MOVE_CURSOR_TO_HOME);
             try self.file.writeAll(self.bytes.items);

@@ -73,6 +73,6 @@ pub fn run(term: anytype, logger: *Logger, imgpath: []const u8) !void {
     c.free(img);
 
     while (true) {
-        std.time.sleep(std.time.ns_per_s);
+        std.time.sleep(std.time.ns_per_ms);
     }
 }
