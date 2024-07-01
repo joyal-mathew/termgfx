@@ -1,7 +1,7 @@
 const std = @import("std");
 const c = @import("c.zig");
 
-const Logger = @import("Logger.zig");
+const logger = @import("logger.zig");
 const root = @import("root.zig");
 
 const Allocator = std.mem.Allocator;
@@ -55,12 +55,73 @@ fn getScaledImgSize(src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) Imag
     return ImageSize { .width = resized_width, .height = resized_height };
 }
 
-pub fn MediaPlayer(comptime Term: type) type {
+pub fn drawImage(term: anytype, image_size: ImageSize, image: [*c]u8) void {
+    const offset_x = (term.size.cols - image_size.width) / 2;
+    const offset_y = (term.size.rows - image_size.height) / 2;
+
+    for (0..image_size.width) |x| {
+        for (0..image_size.height) |y| {
+            const i = x + y * image_size.width;
+            const j = (x + offset_x) + (y + offset_y) * term.size.cols;
+            term.buffer[j] = Pixel { .present = Color { .r = image[i * 3], .g = image[i * 3 + 1], .b = image[i * 3 + 2] } };
+        }
+    }
+}
+
+pub fn drawEdges(term: anytype, image_size: ImageSize, image: [*c]u8) void {
+    const THRESHOLD = (1 << 6) - 1;
+
+    const offset_x = (term.size.cols - image_size.width) / 2;
+    const offset_y = (term.size.rows - image_size.height) / 2;
+
+    for (0..image_size.width) |x| {
+        for (0..image_size.height) |y| {
+            var r_value: i16 = 0;
+            var g_value: i16 = 0;
+            var b_value: i16 = 0;
+            var count: i16 = 0;
+
+            for (0..3) |dx| {
+                for (0..3) |dy| {
+                    if (dx == 0 and dy == 0) {
+                        continue;
+                    }
+
+                    const tx = @as(isize, @intCast(x)) + @as(isize, @intCast(dx)) - 1;
+                    const ty = @as(isize, @intCast(y)) + @as(isize, @intCast(dy)) - 1;
+
+                    if (tx >= 0 and tx < image_size.width and ty >= 0 and ty < image_size.height) {
+                        const i = tx + ty * @as(isize, @intCast(image_size.width));
+                        r_value -= @as(i16, @intCast(image[@as(usize, @intCast(i)) * 3]));
+                        g_value -= @as(i16, @intCast(image[@as(usize, @intCast(i)) * 3 + 1]));
+                        b_value -= @as(i16, @intCast(image[@as(usize, @intCast(i)) * 3 + 2]));
+                        count += 1;
+                    }
+                }
+            }
+
+            const i = x + y * image_size.width;
+            const j = (x + offset_x) + (y + offset_y) * term.size.cols;
+
+            r_value += @as(i16, image[i * 3]) * count;
+            g_value += @as(i16, image[i * 3 + 1]) * count;
+            b_value += @as(i16, image[i * 3 + 2]) * count;
+
+            if (r_value > THRESHOLD or g_value > THRESHOLD or b_value > THRESHOLD) {
+                term.buffer[j] = Pixel { .present = Color { .r = image[i * 3], .g = image[i * 3 + 1], .b = image[i * 3 + 2] } };
+            }
+            else {
+                term.buffer[j] = Pixel.absent;
+            }
+        }
+    }
+}
+
+pub fn MediaPlayer(comptime Term: type, render_fn: fn (term: anytype, image_size: ImageSize, image: [*c]u8) void) type {
     return struct {
         const Self = @This();
 
         term: *Term,
-        logger: *Logger,
         ns_per_frame: usize,
 
         fmt_context: [*c]c.AVFormatContext,
@@ -74,7 +135,7 @@ pub fn MediaPlayer(comptime Term: type) type {
 
         frame_count: usize = 0,
 
-        pub fn init(term: *Term, logger: *Logger, filename: [:0]const u8) !Self {
+        pub fn init(term: *Term, filename: [:0]const u8) !Self {
             const FPS = 24;
 
             var fmt_context = try ptrCheck(c.avformat_alloc_context());
@@ -124,9 +185,12 @@ pub fn MediaPlayer(comptime Term: type) type {
             const frame = try ptrCheck(c.av_frame_alloc());
             const packet = try ptrCheck(c.av_packet_alloc());
 
+            for (term.buffer) |*p| {
+                p.* = Pixel.absent;
+            }
+
             return Self {
                 .term = term,
-                .logger = logger,
                 .ns_per_frame = std.time.ns_per_s / FPS,
 
                 .fmt_context = fmt_context,
@@ -157,14 +221,14 @@ pub fn MediaPlayer(comptime Term: type) type {
                     const packet_start = try Instant.now();
                     try self.process_packet();
                     const packet_end = try Instant.now();
-                    try self.logger.log("[INFO]\tDecode + Render time: {}", .{packet_end.since(packet_start) / std.time.ns_per_ms});
+                    try logger.log("[INFO]\tDecode + Render time: {}", .{packet_end.since(packet_start) / std.time.ns_per_ms});
 
                     while (true) {
                         const end = try Instant.now();
                         const delta = end.since(start);
 
                         if (delta >= self.ns_per_frame) {
-                            try self.logger.log("[FPS]\t{}", .{std.time.ns_per_s / delta});
+                            try logger.log("[FPS]\t{}", .{std.time.ns_per_s / delta});
                             start = end;
                             break;
                         }
@@ -177,27 +241,10 @@ pub fn MediaPlayer(comptime Term: type) type {
             }
 
             if (self.frame_count == 1) {
-                try self.logger.flush();
+                try logger.flush();
 
                 while (true) {
                     std.time.sleep(100 * std.time.ns_per_ms);
-                }
-            }
-        }
-
-        fn drawImage(self: *Self, image: [*c]u8) void {
-            const offset_x = (self.term.size.cols - self.image_size.width) / 2;
-            const offset_y = (self.term.size.rows - self.image_size.height) / 2;
-
-            for (self.term.buffer) |*p| {
-                p.* = Pixel.absent;
-            }
-
-            for (0..self.image_size.width) |x| {
-                for (0..self.image_size.height) |y| {
-                    const i = x + y * self.image_size.width;
-                    const j = (x + offset_x) + (y + offset_y) * self.term.size.cols;
-                    self.term.buffer[j] = Pixel { .present = Color { .r = image[i * 3], .g = image[i * 3 + 1], .b = image[i * 3 + 2] } };
                 }
             }
         }
@@ -214,7 +261,7 @@ pub fn MediaPlayer(comptime Term: type) type {
 
             _ = try checkNeg(c.av_image_fill_arrays(&frame_rgb.*.data, &frame_rgb.*.linesize, frame_buffer, c.AV_PIX_FMT_RGB24, frame_rgb.*.width, frame_rgb.*.height, 1));
             _ = try checkNeg(c.sws_scale(self.sws_context, &self.frame.*.data, &self.frame.*.linesize, 0, self.codec_context.*.height, &frame_rgb.*.data, &frame_rgb.*.linesize));
-            self.drawImage(frame_rgb.*.data[0]);
+            render_fn(self.term, self.image_size, frame_rgb.*.data[0]);
             self.frame_count += 1;
             try self.term.render();
         }

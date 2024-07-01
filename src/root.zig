@@ -3,7 +3,7 @@ const ansi = @import("ansi.zig");
 const std = @import("std");
 const main = @import("main.zig");
 
-const Logger = @import("Logger.zig");
+const logger = @import("logger.zig");
 
 const Instant = std.time.Instant;
 const Allocator = std.mem.Allocator;
@@ -100,12 +100,11 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         buffer: []Pixel,
         bytes: ArrayList(u8),
         file: File,
-        logger: *Logger,
 
-        pub fn init(allocator: Allocator, logger: *Logger) !Self {
+        pub fn init(allocator: Allocator, alt_buf: bool) !Self {
             const bytes_size = try term.get_size();
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
-            try term.enter_raw();
+            try term.enter_raw(alt_buf);
 
             return Self {
                 .allocator = allocator,
@@ -114,7 +113,6 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 .buffer = try allocator.alloc(Pixel, size.rows * size.cols),
                 .bytes = ArrayList(u8).init(allocator),
                 .file = std.io.getStdOut(),
-                .logger = logger,
             };
         }
 
@@ -325,7 +323,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
             }
 
             const end = try Instant.now();
-            try self.logger.log("[INFO]\tRender time: {} ms", .{end.since(start) / std.time.ns_per_ms});
+            try logger.log("[INFO]\tRender time: {} ms", .{end.since(start) / std.time.ns_per_ms});
 
             try self.file.writeAll(ansi.MOVE_CURSOR_TO_HOME);
             try self.file.writeAll(self.bytes.items);

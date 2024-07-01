@@ -38,7 +38,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    exe.addIncludePath(.{ .path = "/usr/include/x86_64-linux-gnu" });
     exe.linkSystemLibrary("avutil");
     exe.linkSystemLibrary("avcodec");
     exe.linkSystemLibrary("avformat");

@@ -1,7 +1,7 @@
 const std = @import("std");
 const root = @import("root.zig");
 
-const Logger = @import("Logger.zig");
+const logger = @import("logger.zig");
 
 const Random = std.rand.Xoroshiro128;
 const Instant = std.time.Instant;
@@ -28,7 +28,7 @@ fn rgbFromHue(hue: f64) Color {
     };
 }
 
-pub fn run(term: anytype, logger: *Logger) !void {
+pub fn run(term: anytype) !void {
     const FPS = 24;
     const NS_PER_FRAME = std.time.ns_per_s / FPS;
 
