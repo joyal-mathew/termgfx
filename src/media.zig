@@ -195,7 +195,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
                 c.av_packet_unref(self.packet);
             }
 
-            if (self.frame_count == 1) {
+            if (self.frame_count == 1 and !self.term.text) {
                 try logger.flush();
 
                 while (true) {

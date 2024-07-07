@@ -102,11 +102,18 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         file: File,
         mode: GfxMode,
         last_render_time: u64,
+        text: bool,
 
-        pub fn init(allocator: Allocator) !Self {
-            const bytes_size = try term.get_size();
+        pub fn init(allocator: Allocator, win_size: ?WindowSize) !Self {
+            var text = true;
+
+            const bytes_size = win_size orelse size: {
+                text = false;
+                try term.enter_raw();
+                break :size try term.get_size();
+            };
+
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
-            try term.enter_raw();
 
             return Self {
                 .allocator = allocator,
@@ -117,13 +124,14 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 .file = std.io.getStdOut(),
                 .mode = mode,
                 .last_render_time = 0,
+                .text = text,
             };
         }
 
         pub fn deinit(self: *Self) void {
             self.allocator.free(self.buffer);
             self.bytes.deinit();
-            term.leave_raw();
+            if (!self.text) term.leave_raw();
         }
 
         fn index(self: *Self, row: usize, col: usize) *Pixel {
@@ -300,8 +308,11 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                     var sprite: u21 = undefined;
                     switch (mode) {
                         .dots => {
-                            const color = self.getAvgColor(row, col);
-                            try self.bytes.appendSlice(&ansi.rgb(color.r, color.g, color.b, ansi.Element.fg));
+                            if (!self.text) {
+                                const color = self.getAvgColor(row, col);
+                                try self.bytes.appendSlice(&ansi.rgb(color.r, color.g, color.b, ansi.Element.fg));
+                            }
+
                             sprite = getDots(self.indexPresent(row * rows_scale + 0, col * cols_scale + 0),
                                              self.indexPresent(row * rows_scale + 0, col * cols_scale + 1),
                                              self.indexPresent(row * rows_scale + 1, col * cols_scale + 0),
@@ -313,7 +324,10 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                         },
 
                         .blocks => {
-                            try self.blend(row, col);
+                            if (!self.text) {
+                                try self.blend(row, col);
+                            }
+
                             sprite = getBlocks(self.indexPresent(row * rows_scale + 0, col * cols_scale + 0),
                                                self.indexPresent(row * rows_scale + 0, col * cols_scale + 1),
                                                self.indexPresent(row * rows_scale + 1, col * cols_scale + 0),
@@ -324,12 +338,19 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                     }
                     _ = try std.unicode.utf8Encode(sprite, try self.bytes.addManyAsSlice(try std.unicode.utf8CodepointSequenceLength(sprite)));
                 }
+
+                if (self.text) {
+                    try self.bytes.append('\n');
+                }
             }
 
             const end = try Instant.now();
             self.last_render_time = end.since(start) / std.time.ns_per_ms;
 
-            try self.file.writeAll(ansi.MOVE_CURSOR_TO_HOME);
+            if (!self.text) {
+                try self.file.writeAll(ansi.MOVE_CURSOR_TO_HOME);
+            }
+
             try self.file.writeAll(self.bytes.items);
         }
     };

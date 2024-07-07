@@ -7,6 +7,8 @@ const render = @import("render.zig");
 
 const logger = @import("logger.zig");
 
+const WindowSize = @import("term.zig").WindowSize;
+
 const MediaPlayer = media.MediaPlayer;
 const TermGfx = root.TermGfx;
 const Pixel = root.Pixel;
@@ -15,6 +17,8 @@ const Color = root.Color;
 const Error = error {
     NoCommand,
     UnknownCommand,
+    NoRows,
+    NoCols,
     NoImage,
 };
 
@@ -24,8 +28,11 @@ fn get(comptime T: type, slice: []const T, index: usize) ?T {
 
 const DEFAULT_THRESHOLD: i16 = 100;
 const HELP_MESSAGE =
-    \\-h, --help             Display this help and exit.
-    \\-l, --log <str>        Path to log file (default 'log.txt')
+    \\-h, --help               Display this help and exit.
+    \\-t, --text               Render as raw text with dimensions
+    \\    -r, --rows <u16>     Rows for text render
+    \\    -c, --cols <u16>     Cols for text render
+    \\-l, --log <str>          Path to log file (default 'log.txt')
     \\<str>...
     \\
 ;
@@ -52,15 +59,23 @@ pub fn main() !void {
     defer logger.close();
 
     const cmd = get([]const u8, args.positionals, 0) orelse return Error.NoCommand;
+    var win_size: ?WindowSize = null;
+
+    if (args.args.text != 0) {
+        win_size = WindowSize {
+            .rows = args.args.rows orelse return Error.NoRows,
+            .cols = args.args.cols orelse return Error.NoCols,
+        };
+    }
 
     if (std.mem.eql(u8, cmd, "gol")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator);
+        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
         try gol.run(&term);
     }
     else if (std.mem.eql(u8, cmd, "media")) {
-        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator);
+        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
         const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
@@ -70,7 +85,7 @@ pub fn main() !void {
         try player.run();
     }
     else if (std.mem.eql(u8, cmd, "edges")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator);
+        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
         const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
