@@ -100,11 +100,13 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         buffer: []Pixel,
         bytes: ArrayList(u8),
         file: File,
+        mode: GfxMode,
+        last_render_time: u64,
 
-        pub fn init(allocator: Allocator, alt_buf: bool) !Self {
+        pub fn init(allocator: Allocator) !Self {
             const bytes_size = try term.get_size();
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
-            try term.enter_raw(alt_buf);
+            try term.enter_raw();
 
             return Self {
                 .allocator = allocator,
@@ -113,6 +115,8 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 .buffer = try allocator.alloc(Pixel, size.rows * size.cols),
                 .bytes = ArrayList(u8).init(allocator),
                 .file = std.io.getStdOut(),
+                .mode = mode,
+                .last_render_time = 0,
             };
         }
 
@@ -323,7 +327,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
             }
 
             const end = try Instant.now();
-            try logger.log("[INFO]\tRender time: {} ms", .{end.since(start) / std.time.ns_per_ms});
+            self.last_render_time = end.since(start) / std.time.ns_per_ms;
 
             try self.file.writeAll(ansi.MOVE_CURSOR_TO_HOME);
             try self.file.writeAll(self.bytes.items);

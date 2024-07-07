@@ -1,7 +1,9 @@
 const std = @import("std");
+const clap = @import("clap");
 const root = @import("root.zig");
 const gol = @import("gol.zig");
 const media = @import("media.zig");
+const render = @import("render.zig");
 
 const logger = @import("logger.zig");
 
@@ -16,52 +18,64 @@ const Error = error {
     NoImage,
 };
 
+fn get(comptime T: type, slice: []const T, index: usize) ?T {
+    return if (index < slice.len) slice[index] else null;
+}
+
+const DEFAULT_THRESHOLD: i16 = 100;
+const HELP_MESSAGE =
+    \\-h, --help             Display this help and exit.
+    \\-l, --log <str>        Path to log file (default 'log.txt')
+    \\<str>...
+    \\
+;
+
 pub fn main() !void {
-    try logger.open("log.txt");
-    defer logger.close();
+    const parser = comptime clap.parseParamsComptime(HELP_MESSAGE);
 
-    var command: ?[:0]const u8 = null;
-    var argument: ?[:0]const u8 = null;
-    var alt_buf = true;
+    var diag = clap.Diagnostic{};
+    var args = clap.parse(clap.Help, &parser, clap.parsers.default, .{
+        .diagnostic = &diag,
+        .allocator = std.heap.c_allocator,
+    }) catch |err| {
+        diag.report(std.io.getStdErr().writer(), err) catch {};
+        return err;
+    };
+    defer args.deinit();
 
-    var args = std.process.args();
-    _ = args.skip();
-
-    while (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--no-alt-buf")) {
-            alt_buf = false;
-        }
-        else if (command == null) {
-            command = arg;
-        }
-        else {
-            argument = arg;
-        }
+    if (args.args.help != 0) {
+        try std.io.getStdOut().writeAll(HELP_MESSAGE);
+        return;
     }
 
-    const cmd = command orelse return Error.NoCommand;
-    const arg = argument;
+    try logger.open(args.args.log orelse "log.txt");
+    defer logger.close();
+
+    const cmd = get([]const u8, args.positionals, 0) orelse return Error.NoCommand;
 
     if (std.mem.eql(u8, cmd, "gol")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, alt_buf);
+        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator);
         defer term.deinit();
 
         try gol.run(&term);
     }
     else if (std.mem.eql(u8, cmd, "media")) {
-        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator, alt_buf);
+        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator);
         defer term.deinit();
 
-        var player = try MediaPlayer(@TypeOf(term), media.drawImage).init(&term, arg orelse return Error.NoImage);
+        const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
+        var player = try MediaPlayer(@TypeOf(term), render.Image).init(&term, .{}, try std.heap.c_allocator.dupeZ(u8, img));
         defer player.deinit();
 
         try player.run();
     }
     else if (std.mem.eql(u8, cmd, "edges")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, alt_buf);
+        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator);
         defer term.deinit();
 
-        var player = try MediaPlayer(@TypeOf(term), media.drawEdges).init(&term, arg orelse return Error.NoImage);
+        const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
+        const threshold = if (get([]const u8, args.positionals, 2)) |raw| try std.fmt.parseInt(i16, raw, 10) else DEFAULT_THRESHOLD;
+        var player = try MediaPlayer(@TypeOf(term), render.Edges).init(&term, render.Edges.init(threshold), try std.heap.c_allocator.dupeZ(u8, img));
         defer player.deinit();
 
         try player.run();

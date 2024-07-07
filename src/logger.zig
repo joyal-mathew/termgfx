@@ -1,4 +1,5 @@
 const std = @import("std");
+const c = @import("c.zig");
 
 const File = std.fs.File;
 const BufferedWriter = std.io.BufferedWriter;
@@ -6,6 +7,7 @@ const BufferedWriter = std.io.BufferedWriter;
 const Logger = struct {
     file: File,
     writer: BufferedWriter(4096, File.Writer),
+    is_tty: bool,
 };
 
 var logger: ?Logger = null;
@@ -15,6 +17,7 @@ pub fn open(filepath: []const u8) !void {
     logger = Logger {
         .file = file,
         .writer = std.io.bufferedWriter(file.writer()),
+        .is_tty = c.isatty(file.handle) != 0,
     };
 }
 
@@ -30,7 +33,12 @@ pub fn close() void {
 }
 
 pub fn log(comptime fmt: []const u8, args: anytype) !void {
-    try std.fmt.format(get_logger().writer.writer(), fmt ++ "\n", args);
+    const l = get_logger();
+    try std.fmt.format(l.writer.writer(), fmt ++ "\n", args);
+
+    if (l.is_tty) {
+        try l.writer.flush();
+    }
 }
 
 pub fn flush() !void {
