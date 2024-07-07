@@ -188,7 +188,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
                             break;
                         }
 
-                        std.time.sleep(std.time.ns_per_us);
+                        std.time.sleep((self.ns_per_frame - delta) / 2);
                     }
                 }
 
