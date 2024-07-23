@@ -95,6 +95,16 @@ pub fn main() !void {
 
         try player.run();
     }
+    else if (std.mem.eql(u8, cmd, "dither")) {
+        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, win_size);
+        defer term.deinit();
+
+        const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
+        var player = try MediaPlayer(@TypeOf(term), render.Dither).init(&term, render.Dither.init(std.heap.c_allocator), try std.heap.c_allocator.dupeZ(u8, img));
+        defer player.deinit();
+
+        try player.run();
+    }
     else {
         return Error.UnknownCommand;
     }

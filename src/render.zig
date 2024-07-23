@@ -91,3 +91,77 @@ pub const Edges = struct {
         }
     }
 };
+
+pub const Dither = struct {
+    const Self = @This();
+
+    err: ?[]i16,
+    allocator: Allocator,
+
+    pub fn init(allocator: Allocator) Self {
+        return Self { .err = null, .allocator = allocator };
+    }
+
+    pub fn deinit(self: *Self) void {
+        if (self.err) |err| {
+            self.allocator.free(err);
+        }
+    }
+
+    pub fn render(self: *Self, term: anytype, image_size: ImageSize, image: [*c]u8) !void {
+        const length = image_size.width * image_size.height;
+        var err = self.err orelse try self.allocator.alloc(i16, length);
+
+        const offset_x = (term.size.cols - image_size.width) / 2;
+        const offset_y = (term.size.rows - image_size.height) / 2;
+
+        if (err.len < length) {
+            err = try self.allocator.realloc(err, length);
+        }
+
+        self.err = err;
+        @memset(err, 0);
+
+        for (0..length) |i| {
+            const r: u16 = image[3 * i + 0];
+            const g: u16 = image[3 * i + 1];
+            const b: u16 = image[3 * i + 2];
+
+            image[3 * i] = @truncate((r + g + b) / 3);
+        }
+
+        for (0..image_size.width) |x| {
+            for (0..image_size.height) |y| {
+                const j = (x + offset_x) + (y + offset_y) * term.size.cols;
+                const i = x + y * image_size.width;
+                const value = @as(i16, image[i * 3]) + err[i];
+
+                var e: i16 = undefined;
+
+                if (255 - value < value) {
+                    e = value - 255;
+                    term.buffer[j] = Pixel { .present = Color { .r = 255, .g = 255, .b = 255 } };
+                }
+                else {
+                    e = value;
+                    term.buffer[j] = Pixel.absent;
+                }
+
+                const factor = @divTrunc(e, 16);
+
+                if (x < image_size.width - 1) {
+                    err[x + 1 + y * image_size.width] += 7 * factor;
+                }
+                if (y < image_size.height - 1) {
+                    err[x + (y + 1) * image_size.width] += 5 * factor;
+                }
+                if (y < image_size.height - 1 and x < image_size.width - 1) {
+                    err[x + 1 + (y + 1) * image_size.width] += 1 * factor;
+                }
+                if (y < image_size.height - 1 and x > 0) {
+                    err[x - 1 + (y + 1) * image_size.width] += 3 * factor;
+                }
+            }
+        }
+    }
+};
