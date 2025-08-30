@@ -1,18 +1,17 @@
 const std = @import("std");
 const clap = @import("clap");
-const root = @import("root.zig");
+const termgfx = @import("termgfx");
 const gol = @import("gol.zig");
 const media = @import("media.zig");
 const render = @import("render.zig");
 
-const logger = @import("logger.zig");
-
-const WindowSize = @import("term.zig").WindowSize;
+const logger = termgfx.logger;
+const WindowSize = termgfx.term.WindowSize;
 
 const MediaPlayer = media.MediaPlayer;
-const TermGfx = root.TermGfx;
-const Pixel = root.Pixel;
-const Color = root.Color;
+const TermGfx = termgfx.TermGfx;
+const Pixel = termgfx.Pixel;
+const Color = termgfx.Color;
 
 const Error = error {
     NoCommand,
@@ -45,20 +44,25 @@ pub fn main() !void {
         .diagnostic = &diag,
         .allocator = std.heap.c_allocator,
     }) catch |err| {
-        diag.report(std.io.getStdErr().writer(), err) catch {};
+        try diag.reportToFile(.stderr(), err);
         return err;
     };
     defer args.deinit();
 
+    const stdout = std.fs.File.stdout();
+    var stdout_buffer: [4096]u8 = undefined;
+    var stdout_writer = stdout.writer(&stdout_buffer);
+
     if (args.args.help != 0) {
-        try std.io.getStdOut().writeAll(HELP_MESSAGE);
+        try stdout_writer.interface.writeAll(HELP_MESSAGE);
+        try stdout_writer.end();
         return;
     }
 
     try logger.open(args.args.log orelse "log.txt");
     defer logger.close();
 
-    const cmd = get([]const u8, args.positionals, 0) orelse return Error.NoCommand;
+    const cmd = get([]const u8, args.positionals[0], 0) orelse return Error.NoCommand;
     var win_size: ?WindowSize = null;
 
     if (args.args.text != 0) {
@@ -69,37 +73,37 @@ pub fn main() !void {
     }
 
     if (std.mem.eql(u8, cmd, "gol")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, win_size);
+        var term = try TermGfx(termgfx.GfxMode.dots).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
         try gol.run(&term);
     }
     else if (std.mem.eql(u8, cmd, "media")) {
-        var term = try TermGfx(root.GfxMode.blocks).init(std.heap.c_allocator, win_size);
+        var term = try TermGfx(termgfx.GfxMode.blocks).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
-        const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
+        const img = get([]const u8, args.positionals[0], 1) orelse return Error.NoImage;
         var player = try MediaPlayer(@TypeOf(term), render.Image).init(&term, .{}, try std.heap.c_allocator.dupeZ(u8, img));
         defer player.deinit();
 
         try player.run();
     }
     else if (std.mem.eql(u8, cmd, "edges")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, win_size);
+        var term = try TermGfx(termgfx.GfxMode.dots).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
-        const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
-        const threshold = if (get([]const u8, args.positionals, 2)) |raw| try std.fmt.parseInt(i16, raw, 10) else DEFAULT_THRESHOLD;
+        const img = get([]const u8, args.positionals[0], 1) orelse return Error.NoImage;
+        const threshold = if (get([]const u8, args.positionals[0], 2)) |raw| try std.fmt.parseInt(i16, raw, 10) else DEFAULT_THRESHOLD;
         var player = try MediaPlayer(@TypeOf(term), render.Edges).init(&term, render.Edges.init(threshold), try std.heap.c_allocator.dupeZ(u8, img));
         defer player.deinit();
 
         try player.run();
     }
     else if (std.mem.eql(u8, cmd, "dither")) {
-        var term = try TermGfx(root.GfxMode.dots).init(std.heap.c_allocator, win_size);
+        var term = try TermGfx(termgfx.GfxMode.dots).init(std.heap.c_allocator, win_size);
         defer term.deinit();
 
-        const img = get([]const u8, args.positionals, 1) orelse return Error.NoImage;
+        const img = get([]const u8, args.positionals[0], 1) orelse return Error.NoImage;
         var player = try MediaPlayer(@TypeOf(term), render.Dither).init(&term, render.Dither.init(std.heap.c_allocator), try std.heap.c_allocator.dupeZ(u8, img));
         defer player.deinit();
 

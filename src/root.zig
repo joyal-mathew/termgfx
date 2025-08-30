@@ -1,14 +1,11 @@
-const term = @import("term.zig");
+pub const logger = @import("logger.zig");
+pub const term = @import("term.zig");
 const ansi = @import("ansi.zig");
 const std = @import("std");
-const main = @import("main.zig");
-
-const logger = @import("logger.zig");
 
 const Instant = std.time.Instant;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.ArrayList;
-const BoundedArray = std.BoundedArray;
+const ArrayListManged = std.array_list.Managed;
 const File = std.fs.File;
 const WindowSize = term.WindowSize;
 
@@ -98,7 +95,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         size: WindowSize,
         bytes_size: WindowSize,
         buffer: []Pixel,
-        bytes: ArrayList(u8),
+        bytes: ArrayListManged(u8),
         file: File,
         mode: GfxMode,
         last_render_time: u64,
@@ -114,14 +111,16 @@ pub fn TermGfx(comptime mode: GfxMode) type {
             };
 
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
+            const buffer = try allocator.alloc(Pixel, size.rows * size.cols);
+            @memset(buffer, Pixel.absent);
 
             return Self {
                 .allocator = allocator,
                 .size = size,
                 .bytes_size = bytes_size,
-                .buffer = try allocator.alloc(Pixel, size.rows * size.cols),
-                .bytes = ArrayList(u8).init(allocator),
-                .file = std.io.getStdOut(),
+                .buffer = buffer,
+                .bytes = .init(allocator),
+                .file = std.fs.File.stdout(),
                 .mode = mode,
                 .last_render_time = 0,
                 .text = text,
@@ -238,13 +237,14 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 c: usize,
             };
 
-            var colors = try BoundedArray(Color, cell_size).init(0);
+            var colors_buf: [cell_size]Color = undefined;
+            var colors = std.ArrayList(Color).initBuffer(&colors_buf);
 
             for (0..rows_scale) |r_off| {
                 for (0..cols_scale) |c_off| {
                     try switch (self.index(row * rows_scale + r_off, col * cols_scale + c_off).*) {
-                        .present => |color| colors.append(color),
-                        .absent => colors.append(Color { .r = 0, .g = 0, .b = 0 }),
+                        .present => |color| colors.appendBounded(color),
+                        .absent => colors.appendBounded(Color { .r = 0, .g = 0, .b = 0 }),
                     };
                 }
             }
@@ -253,11 +253,11 @@ pub fn TermGfx(comptime mode: GfxMode) type {
             var mean_a: Color = undefined;
             var mean_b: Color = undefined;
 
-            outer: for (0..colors.len) |i| {
-                for (i + 1 .. colors.len) |j| {
-                    var mean_a_i = colors.buffer[i];
-                    var mean_b_i = colors.buffer[j];
-                    const cost = Self.two_means_cluster(colors.slice(), &mean_a_i, &mean_b_i);
+            outer: for (0..colors.items.len) |i| {
+                for (i + 1 .. colors.items.len) |j| {
+                    var mean_a_i = colors.items[i];
+                    var mean_b_i = colors.items[j];
+                    const cost = Self.two_means_cluster(colors.items, &mean_a_i, &mean_b_i);
 
                     if (cost < min_cost) {
                         min_cost = cost;
@@ -271,26 +271,28 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 }
             }
 
-            var a_pixels = try BoundedArray(Position, cell_size).init(0);
-            var b_pixels = try BoundedArray(Position, cell_size).init(0);
+            var a_buffer: [cell_size]Position = undefined;
+            var b_buffer: [cell_size]Position = undefined;
+            var a_pixels = std.ArrayList(Position).initBuffer(&a_buffer);
+            var b_pixels = std.ArrayList(Position).initBuffer(&b_buffer);
 
-            for (colors.slice(), 0..) |color, i| {
+            for (colors.items, 0..) |color, i| {
                 const r_off = i / cols_scale;
                 const c_off = i % cols_scale;
 
                 if (color.distanceSq(mean_a) < color.distanceSq(mean_b)) {
-                    try a_pixels.append(Position { .r = r_off, .c = c_off });
+                    try a_pixels.appendBounded(Position { .r = r_off, .c = c_off });
                 }
                 else {
-                    try b_pixels.append(Position { .r = r_off, .c = c_off });
+                    try b_pixels.appendBounded(Position { .r = r_off, .c = c_off });
                 }
             }
 
-            for (a_pixels.slice()) |pos| {
+            for (a_pixels.items) |pos| {
                 self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel { .present = mean_a };
             }
 
-            for (b_pixels.slice()) |pos| {
+            for (b_pixels.items) |pos| {
                 self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel.absent;
             }
 

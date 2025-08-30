@@ -1,12 +1,13 @@
 const std = @import("std");
-const root = @import("root.zig");
+const termgfx = @import("termgfx");
 const media = @import("media.zig");
-const logger = @import("logger.zig");
+
+const logger = termgfx.logger;
 
 const Allocator = std.mem.Allocator;
 const ImageSize = media.ImageSize;
-const Pixel = root.Pixel;
-const Color = root.Color;
+const Pixel = termgfx.Pixel;
+const Color = termgfx.Color;
 
 pub const Image = struct {
     const Self = @This();

@@ -1,13 +1,13 @@
 const std = @import("std");
-const root = @import("root.zig");
+const termgfx = @import("termgfx");
 
-const logger = @import("logger.zig");
+const logger = termgfx.logger;
 
-const Random = std.rand.Xoroshiro128;
+const Random = std.Random.DefaultPrng;
 const Instant = std.time.Instant;
-const TermGfx = root.TermGfx;
-const Color = root.Color;
-const Pixel = root.Pixel;
+const TermGfx = termgfx.TermGfx;
+const Color = termgfx.Color;
+const Pixel = termgfx.Pixel;
 
 fn rgbFromHue(hue: f64) Color {
     const h = hue / 60.0;
@@ -89,7 +89,7 @@ pub fn run(term: anytype) !void {
                 break;
             }
 
-            std.time.sleep(std.time.ns_per_us);
+            std.Thread.sleep(std.time.ns_per_us);
         }
     }
 }
