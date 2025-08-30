@@ -83,7 +83,9 @@ pub fn main() !void {
         defer term.deinit();
 
         const img = get([]const u8, args.positionals[0], 1) orelse return Error.NoImage;
-        var player = try MediaPlayer(@TypeOf(term), render.Image).init(&term, .{}, try std.heap.c_allocator.dupeZ(u8, img));
+        const img_path = try std.heap.c_allocator.dupeZ(u8, img);
+        defer std.heap.c_allocator.free(img_path);
+        var player = try MediaPlayer(@TypeOf(term), render.Image).init(&term, .{}, img_path);
         defer player.deinit();
 
         try player.run();
