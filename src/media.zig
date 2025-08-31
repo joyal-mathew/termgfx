@@ -1,9 +1,10 @@
 const std = @import("std");
 const termgfx = @import("termgfx");
-const av = @import("av.zig").av;
+const av = @import("clib.zig").clib;
 
 const logger = termgfx.logger;
 
+const Timer = @import("timer.zig").Timer;
 const Allocator = std.mem.Allocator;
 const Instant = std.time.Instant;
 const File = std.fs.File;
@@ -62,7 +63,8 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
 
         term: *Term,
         renderer: Renderer,
-        ns_per_frame: usize,
+        timer: Timer(Self.timerLog),
+        packet_time: u64 = 0,
 
         fmt_context: [*c]av.AVFormatContext,
         codec_context: [*c]av.AVCodecContext,
@@ -140,7 +142,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
             return Self {
                 .term = term,
                 .renderer = renderer,
-                .ns_per_frame = std.time.ns_per_s / FPS,
+                .timer = .init(FPS),
 
                 .fmt_context = fmt_context,
                 .codec_context = codec_context,
@@ -163,33 +165,27 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
             av.sws_freeContext(self.sws_context);
         }
 
+        fn timerLog(timer: *anyopaque, delta: u64) !void {
+            const p: *Timer(timerLog) = @alignCast(@ptrCast(timer));
+            const self: *Self = @fieldParentPtr("timer", p);
+            try logger.log("[INFO]\t{} fps\t{} ms total\t{} ms render", .{
+                std.time.ns_per_s / delta,
+                self.packet_time,
+                self.term.last_render_time,
+            });
+        }
+
         pub fn run(self: *Self) !void {
-            var start = try Instant.now();
+            try self.timer.begin();
 
             while (av.av_read_frame(self.fmt_context, self.packet) >= 0) {
                 if (self.packet.*.stream_index == self.video_stream_index) {
                     const packet_start = try Instant.now();
-                    try self.process_packet();
+                    try self.processPacket();
                     const packet_end = try Instant.now();
-                    const packet_time = packet_end.since(packet_start) / std.time.ns_per_ms;
+                    self.packet_time = packet_end.since(packet_start) / std.time.ns_per_ms;
 
-                    while (true) {
-                        const end = try Instant.now();
-                        const delta = end.since(start);
-
-                        if (delta >= self.ns_per_frame) {
-                            try logger.log("[INFO]\t{} fps\t{} ms total\t{} ms render", .{
-                                std.time.ns_per_s / delta,
-                                packet_time,
-                                self.term.last_render_time,
-                            });
-
-                            start = end;
-                            break;
-                        }
-
-                        std.Thread.sleep((self.ns_per_frame - delta) / 2);
-                    }
+                    try self.timer.clock();
                 }
 
                 av.av_packet_unref(self.packet);
@@ -221,7 +217,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
             try self.term.render();
         }
 
-        fn process_packet(self: *Self) !void {
+        fn processPacket(self: *Self) !void {
             var response = try checkNeg(av.avcodec_send_packet(self.codec_context, self.packet));
 
             while (true) {

@@ -3,8 +3,8 @@ const termgfx = @import("termgfx");
 
 const logger = termgfx.logger;
 
+const Timer = @import("timer.zig").Timer;
 const Random = std.Random.DefaultPrng;
-const Instant = std.time.Instant;
 const TermGfx = termgfx.TermGfx;
 const Color = termgfx.Color;
 const Pixel = termgfx.Pixel;
@@ -28,9 +28,13 @@ fn rgbFromHue(hue: f64) Color {
     };
 }
 
+fn timerLog(timer: *anyopaque, delta: u64) !void {
+    _ = timer;
+    try logger.log("[FPS]\t{}", .{std.time.ns_per_s / delta});
+}
+
 pub fn run(term: anytype) !void {
     const FPS = 24;
-    const NS_PER_FRAME = std.time.ns_per_s / FPS;
 
     var rng = Random.init(0);
 
@@ -43,10 +47,11 @@ pub fn run(term: anytype) !void {
         b.* = @truncate(rng.next());
     }
 
-    var start = try Instant.now();
+    var timer = Timer(timerLog).init(FPS);
     var frame: usize = 0;
     const max_color_param = term.size.rows + term.size.cols;
 
+    try timer.begin();
     while (true) {
         try term.render();
 
@@ -78,18 +83,6 @@ pub fn run(term: anytype) !void {
 
         std.mem.swap([]u1, &gol_a, &gol_b);
         frame += 10;
-
-        while (true) {
-            const end = try Instant.now();
-            const delta = end.since(start);
-
-            if (delta >= NS_PER_FRAME) {
-                try logger.log("[FPS]\t{}", .{std.time.ns_per_s / delta});
-                start = end;
-                break;
-            }
-
-            std.Thread.sleep(std.time.ns_per_us);
-        }
+        try timer.clock();
     }
 }

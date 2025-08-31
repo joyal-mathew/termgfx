@@ -3,11 +3,14 @@ const clap = @import("clap");
 const termgfx = @import("termgfx");
 const gol = @import("gol.zig");
 const media = @import("media.zig");
+const mirror = @import("mirror.zig");
 const render = @import("render.zig");
 
+const signal = termgfx.signal;
 const logger = termgfx.logger;
 const WindowSize = termgfx.term.WindowSize;
 
+const ScreenMirror = mirror.ScreenMirror;
 const MediaPlayer = media.MediaPlayer;
 const TermGfx = termgfx.TermGfx;
 const Pixel = termgfx.Pixel;
@@ -59,6 +62,8 @@ pub fn main() !void {
         return;
     }
 
+    signal.init();
+
     try logger.open(args.args.log orelse "log.txt");
     defer logger.close();
 
@@ -77,6 +82,15 @@ pub fn main() !void {
         defer term.deinit();
 
         try gol.run(&term);
+    }
+    else if (std.mem.eql(u8, cmd, "mirror")) {
+        var term = try TermGfx(termgfx.GfxMode.blocks).init(std.heap.c_allocator, win_size);
+        defer term.deinit();
+
+        var screen_mirror = try ScreenMirror(@TypeOf(term)).init(&term);
+        defer screen_mirror.deinit();
+
+        try screen_mirror.run();
     }
     else if (std.mem.eql(u8, cmd, "media")) {
         var term = try TermGfx(termgfx.GfxMode.blocks).init(std.heap.c_allocator, win_size);

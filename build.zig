@@ -36,6 +36,7 @@ pub fn build(b: *std.Build) void {
     exe.linkSystemLibrary("avcodec");
     exe.linkSystemLibrary("avformat");
     exe.linkSystemLibrary("swscale");
+    exe.linkSystemLibrary("X11");
     exe.linkLibC();
 
     const clap = b.dependency("clap", .{});

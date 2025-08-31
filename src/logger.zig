@@ -1,4 +1,5 @@
 const std = @import("std");
+const signal = @import("signal.zig");
 const c = @import("c.zig").c;
 
 const File = std.fs.File;
@@ -15,6 +16,7 @@ var logger: ?Logger = null;
 
 pub fn open(filepath: []const u8) !void {
     const file = try std.fs.cwd().createFile(filepath, File.CreateFlags {});
+    try signal.addHandler(close);
     logger = Logger {
         .file = file,
         .writer = file.writer(&buffer),

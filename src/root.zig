@@ -1,5 +1,6 @@
 pub const logger = @import("logger.zig");
 pub const term = @import("term.zig");
+pub const signal = @import("signal.zig");
 const ansi = @import("ansi.zig");
 const std = @import("std");
 
@@ -106,8 +107,8 @@ pub fn TermGfx(comptime mode: GfxMode) type {
 
             const bytes_size = win_size orelse size: {
                 text = false;
-                try term.enter_raw();
-                break :size try term.get_size();
+                try term.enterRaw();
+                break :size try term.getSize();
             };
 
             const size = WindowSize { .rows = bytes_size.rows * rows_scale, .cols = bytes_size.cols * cols_scale };
@@ -130,7 +131,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         pub fn deinit(self: *Self) void {
             self.allocator.free(self.buffer);
             self.bytes.deinit();
-            if (!self.text) term.leave_raw();
+            if (!self.text) term.leaveRaw();
         }
 
         fn index(self: *Self, row: usize, col: usize) *Pixel {

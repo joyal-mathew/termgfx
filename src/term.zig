@@ -1,5 +1,6 @@
 const std = @import("std");
 const ansi = @import("ansi.zig");
+const signal = @import("signal.zig");
 const c = @import("c.zig").c;
 
 const TermAttrs = c.termios;
@@ -11,12 +12,7 @@ const Error = error {
 
 var oldAttrs: TermAttrs = undefined;
 
-fn sigintHandler(_: c_int) callconv(.c) void {
-    leave_raw();
-    std.process.exit(130);
-}
-
-pub fn enter_raw() !void {
+pub fn enterRaw() !void {
     const file = std.fs.File.stdout();
     var buffer: [4096]u8 = undefined;
     var writer = file.writer(&buffer);
@@ -25,14 +21,14 @@ pub fn enter_raw() !void {
     oldAttrs = attrs;
     c.cfmakeraw(&attrs);
     attrs.c_lflag |= c.ISIG;
-    _ = c.signal(c.SIGINT, sigintHandler);
+    try signal.addHandler(leaveRaw);
     try toError(c.tcsetattr(c.STDIN_FILENO, 0, &attrs));
     try writer.interface.writeAll(ansi.HIDE_CURSOR);
     try writer.interface.writeAll(ansi.ENTER_ALTERNATE_BUFFER);
     try writer.interface.flush();
 }
 
-pub fn leave_raw() void {
+pub fn leaveRaw() void {
     const file = std.fs.File.stdout();
     var buffer: [4096]u8 = undefined;
     var writer = file.writer(&buffer);
@@ -51,7 +47,7 @@ fn toError(result: c_int) Error!void {
     if (result != 0) return Error.TermError;
 }
 
-pub fn get_size() !WindowSize {
+pub fn getSize() !WindowSize {
     var size: WinSize = undefined;
     try toError(c.ioctl(c.STDOUT_FILENO, c.TIOCGWINSZ, &size));
     return WindowSize { .rows = size.ws_row, .cols = size.ws_col };
