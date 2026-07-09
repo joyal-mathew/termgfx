@@ -1,6 +1,5 @@
 zig-out
 data
-build.zig.zon
 log.txt
 .zig-cache
 .projectile
