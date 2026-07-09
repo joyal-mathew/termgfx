@@ -1,9 +1,7 @@
 const std = @import("std");
 const termgfx = @import("termgfx");
 
-const logger = termgfx.logger;
-
-const Timer = @import("timer.zig").Timer;
+const Timer = termgfx.timer.Timer;
 const Random = std.Random.DefaultPrng;
 const TermGfx = termgfx.TermGfx;
 const Color = termgfx.Color;
@@ -18,22 +16,63 @@ fn rgbFromHue(hue: f64) Color {
     const t: u8 = @intFromFloat(255 * (fractional));
 
     return switch (integral) {
-        0 => Color { .r = 255, .g = t, .b = 0 },
-        1 => Color { .r = q, .g = 255, .b = 0 },
-        2 => Color { .r = 0, .g = 255, .b = t },
-        3 => Color { .r = 0, .g = q, .b = 255 },
-        4 => Color { .r = t, .g = 0, .b = 255 },
-        5 => Color { .r = 255, .g = 0, .b = q },
+        0 => .{ .r = 255, .g = t, .b = 0 },
+        1 => .{ .r = q, .g = 255, .b = 0 },
+        2 => .{ .r = 0, .g = 255, .b = t },
+        3 => .{ .r = 0, .g = q, .b = 255 },
+        4 => .{ .r = t, .g = 0, .b = 255 },
+        5 => .{ .r = 255, .g = 0, .b = q },
         else => @panic("unreachable"),
     };
 }
 
-fn timerLog(timer: *anyopaque, delta: u64) !void {
+fn timerLog(timer: *anyopaque, delta: i96) void {
     _ = timer;
-    try logger.log("[FPS]\t{}", .{std.time.ns_per_s / delta});
+    std.log.info("[FPS]\t{}", .{@divTrunc(std.time.ns_per_s, delta)});
 }
 
-pub fn run(term: anytype) !void {
+const LifeRule = struct {
+    births: [9]bool,
+    survives: [9]bool,
+    render_mode: enum {
+        plain,
+        highlight,
+        rainbow,
+    },
+
+    fn parse(str: []const u8) !LifeRule {
+        const i = std.mem.indexOfScalar(u8, str, '/') orelse return error.ParseError;
+        var rule: LifeRule = .{
+            .births = @splat(false),
+            .survives = @splat(false),
+            .render_mode = switch (str[0]) {
+                'p' => .plain,
+                'h' => .highlight,
+                'r' => .rainbow,
+                else => return error.ParseError,
+            },
+        };
+
+        for (str[2..i]) |c|
+            rule.births[c - '0'] = true;
+
+        for (str[i + 2..]) |c|
+            rule.survives[c - '0'] = true;
+
+        return rule;
+    }
+
+    fn shouldLive(self: LifeRule, neighbors: u8, state: bool) bool {
+        return if (state)
+            self.survives[neighbors]
+        else
+            self.births[neighbors];
+    }
+};
+
+
+
+pub fn run(term: anytype, rule: ?[]const u8) !void {
     const FPS = 24;
 
     var rng = Random.init(0);
@@ -43,15 +82,16 @@ pub fn run(term: anytype) !void {
     defer term.allocator.free(gol_a);
     defer term.allocator.free(gol_b);
 
-    for (gol_a) |*b| {
+    const life_rule = try LifeRule.parse(rule orelse "rB3/S23");
+
+    for (gol_a) |*b| 
         b.* = @truncate(rng.next());
-    }
 
     var timer = Timer(timerLog).init(FPS);
     var frame: usize = 0;
     const max_color_param = term.size.rows + term.size.cols;
 
-    try timer.begin();
+    try timer.begin(term.io);
     while (true) {
         try term.render();
 
@@ -75,14 +115,22 @@ pub fn run(term: anytype) !void {
                     }
                 }
 
-                const color = rgbFromHue(@as(f64, @floatFromInt((frame + row + col) % max_color_param)) * 360.0 / @as(f64, @floatFromInt(max_color_param)));
-                gol_b[i] = @intFromBool(neighbors == 3 or (neighbors == 2 and gol_a[i] != 0));
+                const color: Color = switch (life_rule.render_mode) {
+                    .plain => .{ .r = 255, .g = 255, .b = 255 },
+                    .highlight => if (gol_a[i] != 0)
+                        .{ .r = 255, .g = 255, .b = 255 }
+                    else
+                        .{ .r = 0, .g = 255, .b = 0 },
+                    .rainbow => rgbFromHue(@as(f64, @floatFromInt((frame + row + col) % max_color_param)) * 360.0 / @as(f64, @floatFromInt(max_color_param))),
+                };
+
+                gol_b[i] = @intFromBool(life_rule.shouldLive(neighbors, gol_a[i] != 0));
                 term.buffer[i] = if (gol_b[i] != 0) Pixel { .present = color } else Pixel.absent;
             }
         }
 
         std.mem.swap([]u1, &gol_a, &gol_b);
         frame += 10;
-        try timer.clock();
+        try timer.clock(term.io);
     }
 }

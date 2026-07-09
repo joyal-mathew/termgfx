@@ -1,10 +1,9 @@
 const std = @import("std");
-const xlib = @import("clib.zig").clib;
+const xlib = @import("clib");
 const termgfx = @import("termgfx");
+const render = @import("render.zig");
 
-const logger = termgfx.logger;
-
-const Timer = @import("timer.zig").Timer;
+const Timer = termgfx.timer.Timer;
 const File = std.fs.File;
 
 const FPS = 24;
@@ -12,21 +11,24 @@ const CROSSHAIR = 34;
 
 extern "c" fn XDestroyImage(ptr: *xlib.XImage) void;
 
-fn timerLog(timer: *anyopaque, delta: u64) !void {
+fn timerLog(timer: *anyopaque, delta: i96) !void {
     _ = timer;
-    try logger.log("[FPS]\t{}", .{std.time.ns_per_s / delta});
+    std.log.info("[FPS]\t{}", .{@divTrunc(std.time.ns_per_s, delta)});
 }
 
-pub fn ScreenMirror(comptime Term: type) type {
+pub fn ScreenMirror(comptime Term: type, comptime Renderer: type) type {
     return struct {
         const Self = @This();
 
         term: *Term,
+        renderer: Renderer,
         timer: Timer(timerLog),
         display: *xlib.Display,
         window: xlib.Window,
+        screen_data: []u8,
+        io: std.Io,
 
-        pub fn init(term: *Term) !Self {
+        pub fn init(io: std.Io, term: *Term, renderer: Renderer) !Self {
             const display = xlib.XOpenDisplay(null) orelse return error.XError;
             const cursor = xlib.XCreateFontCursor(display, CROSSHAIR);
 
@@ -52,10 +54,13 @@ pub fn ScreenMirror(comptime Term: type) type {
             }
 
             return .{
+                .io = io,
                 .term = term,
+                .renderer = renderer,
                 .timer = .init(FPS),
                 .display = display,
                 .window = target,
+                .screen_data = try term.allocator.alloc(u8, 0),
             };
         }
 
@@ -64,11 +69,9 @@ pub fn ScreenMirror(comptime Term: type) type {
         }
 
         pub fn run(self: *Self) !void {
-            try self.timer.begin();
+            try self.timer.begin(self.io);
 
             while (true) {
-                try self.term.render();
-
                 var attrs: xlib.XWindowAttributes = undefined;
                 _ = xlib.XGetWindowAttributes(self.display, self.window, &attrs);
 
@@ -80,22 +83,37 @@ pub fn ScreenMirror(comptime Term: type) type {
                 const width: usize = @intCast(attrs.width);
                 const height: usize = @intCast(attrs.height);
 
-                for (0..self.term.size.cols) |x| {
-                    for (0..self.term.size.rows) |y| {
-                        const ix = x * width / self.term.size.cols;
-                        const iy = y * height / self.term.size.rows;
+                var skewed_width: usize = width;
+                var skewed_height: usize = height;
 
-                        const index = (ix + iy * width) * bytes_per_pixel;
+                if (self.term.mode == termgfx.GfxMode.blocks) {
+                    skewed_width *= 3;
+                    skewed_height *= 2;
+                }
 
-                        const b = image.*.data[index + 0];
-                        const g = image.*.data[index + 1];
-                        const r = image.*.data[index + 2];
+                const image_size = render.getScaledImgSize(skewed_width, skewed_height, self.term.size.cols, self.term.size.rows);
+                const image_byte_size = image_size.width * image_size.height * 3;
 
-                        self.term.buffer[x + y * self.term.size.cols] = termgfx.Pixel { .present = termgfx.Color { .r = r, .g = g, .b = b } };
+                if (self.screen_data.len < image_byte_size)
+                    self.screen_data = try self.term.allocator.realloc(self.screen_data, image_byte_size);
+
+                for (0..image_size.width) |x| {
+                    for (0..image_size.height) |y| {
+                        const ix = x * width / image_size.width;
+                        const iy = y * height / image_size.height;
+
+                        const i = (ix + iy * width) * bytes_per_pixel;
+                        const j = (x + y * image_size.width) * 3;
+
+                        self.screen_data[j + 0] = image.*.data[i + 2];
+                        self.screen_data[j + 1] = image.*.data[i + 1];
+                        self.screen_data[j + 2] = image.*.data[i + 0];
                     }
                 }
 
-                try self.timer.clock();
+                try self.renderer.render(self.term, image_size, self.screen_data.ptr);
+                try self.term.render();
+                try self.timer.clock(self.io);
             }
         }
     };

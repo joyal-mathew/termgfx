@@ -2,12 +2,29 @@ const std = @import("std");
 const termgfx = @import("termgfx");
 const media = @import("media.zig");
 
-const logger = termgfx.logger;
-
 const Allocator = std.mem.Allocator;
 const ImageSize = media.ImageSize;
 const Pixel = termgfx.Pixel;
 const Color = termgfx.Color;
+
+pub fn getScaledImgSize(src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) ImageSize {
+    const src_aspect_ratio = @as(f64, @floatFromInt(src_w)) / @as(f64, @floatFromInt(src_h));
+    const dst_aspect_ratio = @as(f64, @floatFromInt(dst_w)) / @as(f64, @floatFromInt(dst_h));
+
+    var resized_width: usize = undefined;
+    var resized_height: usize = undefined;
+
+    if (src_aspect_ratio < dst_aspect_ratio) {
+        resized_height = dst_h;
+        resized_width = @intFromFloat(@as(f64, @floatFromInt(resized_height)) * src_aspect_ratio);
+    }
+    else {
+        resized_width = dst_w;
+        resized_height = @intFromFloat(@as(f64, @floatFromInt(resized_width)) / src_aspect_ratio);
+    }
+
+    return ImageSize { .width = resized_width, .height = resized_height };
+}
 
 pub const Image = struct {
     const Self = @This();

@@ -1,12 +1,10 @@
 const std = @import("std");
 const termgfx = @import("termgfx");
-const av = @import("clib.zig").clib;
+const av = @import("clib");
+const render = @import("render.zig");
 
-const logger = termgfx.logger;
-
-const Timer = @import("timer.zig").Timer;
+const Timer = termgfx.timer.Timer;
 const Allocator = std.mem.Allocator;
-const Instant = std.time.Instant;
 const File = std.fs.File;
 const Pixel = termgfx.Pixel;
 const Color = termgfx.Color;
@@ -38,33 +36,15 @@ pub const ImageSize = struct {
     height: usize,
 };
 
-fn getScaledImgSize(src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) ImageSize {
-    const src_aspect_ratio = @as(f64, @floatFromInt(src_w)) / @as(f64, @floatFromInt(src_h));
-    const dst_aspect_ratio = @as(f64, @floatFromInt(dst_w)) / @as(f64, @floatFromInt(dst_h));
-
-    var resized_width: usize = undefined;
-    var resized_height: usize = undefined;
-
-    if (src_aspect_ratio < dst_aspect_ratio) {
-        resized_height = dst_h;
-        resized_width = @intFromFloat(@as(f64, @floatFromInt(resized_height)) * src_aspect_ratio);
-    }
-    else {
-        resized_width = dst_w;
-        resized_height = @intFromFloat(@as(f64, @floatFromInt(resized_width)) / src_aspect_ratio);
-    }
-
-    return ImageSize { .width = resized_width, .height = resized_height };
-}
-
 pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
     return struct {
         const Self = @This();
 
+        io: std.Io,
         term: *Term,
         renderer: Renderer,
         timer: Timer(Self.timerLog),
-        packet_time: u64 = 0,
+        packet_time: i64 = 0,
 
         fmt_context: [*c]av.AVFormatContext,
         codec_context: [*c]av.AVCodecContext,
@@ -77,12 +57,12 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
 
         frame_count: usize = 0,
 
-        pub fn init(term: *Term, renderer: Renderer, filename: [:0]const u8) !Self {
+        pub fn init(io: std.Io, term: *Term, renderer: Renderer, filename: [:0]const u8) !Self {
             const FPS = 24;
 
             var fmt_context = try ptrCheck(av.avformat_alloc_context());
             try check(av.avformat_open_input(&fmt_context, filename, 0, 0));
-            try logger.log("[FMT]\t{s}", .{fmt_context.*.iformat.*.long_name});
+            std.log.info("[FMT]\t{s}", .{fmt_context.*.iformat.*.long_name});
 
             _ = try checkNeg(av.avformat_find_stream_info(fmt_context, 0));
 
@@ -96,7 +76,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
                     const local_codec = av.avcodec_find_decoder(local_params.*.codec_id);
 
                     if (local_codec == 0) {
-                        try logger.log("[WARN]\tUnsupported codec", .{});
+                        std.log.warn("Unsupported codec", .{});
                         continue;
                     }
 
@@ -106,16 +86,16 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
                         codec_params = local_params;
                     }
                     else {
-                        try logger.log("[WARN]\tMultiple video streams", .{});
+                        std.log.warn("Multiple video streams", .{});
                     }
                 }
                 else {
-                    try logger.log("[INFO]\tOther stream found", .{});
+                    std.log.info("Other stream found", .{});
                 }
             }
 
-            try logger.log("[INFO]\tCodec: {s}", .{codec.*.long_name});
-            try logger.log("[INFO]\tType: {}", .{codec.*.@"type"});
+            std.log.info("Codec: {s}", .{codec.*.long_name});
+            std.log.info("Type: {}", .{codec.*.@"type"});
 
             const codec_context = try ptrCheck(av.avcodec_alloc_context3(codec));
             _ = try checkNeg(av.avcodec_parameters_to_context(codec_context, codec_params));
@@ -129,7 +109,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
                 skewed_height *= 2;
             }
 
-            const image_size = getScaledImgSize(skewed_width, skewed_height, term.size.cols, term.size.rows);
+            const image_size = render.getScaledImgSize(skewed_width, skewed_height, term.size.cols, term.size.rows);
             const sws_context = av.sws_getContext(codec_context.*.width, codec_context.*.height, codec_context.*.pix_fmt, @intCast(image_size.width), @intCast(image_size.height), av.AV_PIX_FMT_RGB24, av.SWS_BILINEAR, 0, 0, 0) orelse @panic("");
 
             const frame = try ptrCheck(av.av_frame_alloc());
@@ -140,6 +120,7 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
             }
 
             return Self {
+                .io = io,
                 .term = term,
                 .renderer = renderer,
                 .timer = .init(FPS),
@@ -165,38 +146,35 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
             av.sws_freeContext(self.sws_context);
         }
 
-        fn timerLog(timer: *anyopaque, delta: u64) !void {
+        fn timerLog(timer: *anyopaque, delta: i96) !void {
             const p: *Timer(timerLog) = @alignCast(@ptrCast(timer));
             const self: *Self = @fieldParentPtr("timer", p);
-            try logger.log("[INFO]\t{} fps\t{} ms total\t{} ms render", .{
-                std.time.ns_per_s / delta,
+            std.log.info("{} fps\t{} ms total\t{} ms render", .{
+                @divTrunc(std.time.ns_per_s, delta),
                 self.packet_time,
                 self.term.last_render_time,
             });
         }
 
         pub fn run(self: *Self) !void {
-            try self.timer.begin();
+            try self.timer.begin(self.io);
 
             while (av.av_read_frame(self.fmt_context, self.packet) >= 0) {
                 if (self.packet.*.stream_index == self.video_stream_index) {
-                    const packet_start = try Instant.now();
+                    const packet_start = std.Io.Timestamp.now(self.io, .boot);
                     try self.processPacket();
-                    const packet_end = try Instant.now();
-                    self.packet_time = packet_end.since(packet_start) / std.time.ns_per_ms;
+                    const packet_end = std.Io.Timestamp.now(self.io, .boot);
+                    self.packet_time = packet_start.durationTo(packet_end).toMilliseconds();
 
-                    try self.timer.clock();
+                    try self.timer.clock(self.io);
                 }
 
                 av.av_packet_unref(self.packet);
             }
 
             if (self.frame_count == 1 and !self.term.text) {
-                try logger.flush();
-
-                while (true) {
-                    std.Thread.sleep(100 * std.time.ns_per_ms);
-                }
+                while (true) 
+                    try std.Io.sleep(self.io, .fromMilliseconds(100), .boot);
             }
         }
 
@@ -210,9 +188,9 @@ pub fn MediaPlayer(comptime Term: type, comptime Renderer: type) type {
             frame_rgb.*.width = @intCast(self.image_size.width);
             frame_rgb.*.height = @intCast(self.image_size.height);
 
-            _ = try checkNeg(av.av_image_fill_arrays(&frame_rgb.*.data, &frame_rgb.*.linesize, frame_buffer, av.AV_PIX_FMT_RGB24, frame_rgb.*.width, frame_rgb.*.height, 1));
-            _ = try checkNeg(av.sws_scale(self.sws_context, &self.frame.*.data, &self.frame.*.linesize, 0, self.codec_context.*.height, &frame_rgb.*.data, &frame_rgb.*.linesize));
-            try self.renderer.render(self.term, self.image_size, frame_rgb.*.data[0]);
+            _ = try checkNeg(av.av_image_fill_arrays(&frame_rgb.*.data[0], &frame_rgb.*.linesize[0], frame_buffer, av.AV_PIX_FMT_RGB24, frame_rgb.*.width, frame_rgb.*.height, 1));
+            _ = try checkNeg(av.sws_scale(self.sws_context, &self.frame.*.data[0], &self.frame.*.linesize[0], 0, self.codec_context.*.height, &frame_rgb.*.data[0], &frame_rgb.*.linesize[0]));
+            try self.renderer.render(self.term, self.image_size, frame_rgb.*.data[0][0]);
             self.frame_count += 1;
             try self.term.render();
         }

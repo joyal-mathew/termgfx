@@ -1,13 +1,11 @@
-pub const logger = @import("logger.zig");
 pub const term = @import("term.zig");
 pub const signal = @import("signal.zig");
+pub const timer = @import("timer.zig");
 const ansi = @import("ansi.zig");
 const std = @import("std");
 
-const Instant = std.time.Instant;
 const Allocator = std.mem.Allocator;
 const ArrayListManged = std.array_list.Managed;
-const File = std.fs.File;
 const WindowSize = term.WindowSize;
 
 fn getDots(b0: u1, b1: u1, b2: u1, b3: u1, b4: u1, b5: u1, b6: u1, b7: u1) u21 {
@@ -66,10 +64,7 @@ pub const Pixel = union(enum) {
     }
 
     pub fn isPresent(self: Pixel) bool {
-        return switch (self) {
-            .present => |_| true,
-            .absent => false,
-        };
+        return self == .present;
     }
 };
 
@@ -93,21 +88,24 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         const Self = @This();
 
         allocator: Allocator,
+        io: std.Io,
         size: WindowSize,
         bytes_size: WindowSize,
         buffer: []Pixel,
         bytes: ArrayListManged(u8),
-        file: File,
+        file: std.Io.File,
         mode: GfxMode,
-        last_render_time: u64,
+        last_render_time: i64,
         text: bool,
 
-        pub fn init(allocator: Allocator, win_size: ?WindowSize) !Self {
+        pub fn init(allocator: Allocator, io: std.Io, win_size: ?WindowSize) !Self {
             var text = true;
+
+            signal.init(io);
 
             const bytes_size = win_size orelse size: {
                 text = false;
-                try term.enterRaw();
+                try term.enterRaw(io);
                 break :size try term.getSize();
             };
 
@@ -117,11 +115,12 @@ pub fn TermGfx(comptime mode: GfxMode) type {
 
             return Self {
                 .allocator = allocator,
+                .io = io,
                 .size = size,
                 .bytes_size = bytes_size,
                 .buffer = buffer,
                 .bytes = .init(allocator),
-                .file = std.fs.File.stdout(),
+                .file = .stdout(),
                 .mode = mode,
                 .last_render_time = 0,
                 .text = text,
@@ -131,7 +130,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         pub fn deinit(self: *Self) void {
             self.allocator.free(self.buffer);
             self.bytes.deinit();
-            if (!self.text) term.leaveRaw();
+            if (!self.text) term.leaveRaw(self.io);
         }
 
         fn index(self: *Self, row: usize, col: usize) *Pixel {
@@ -266,9 +265,8 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                         mean_b = mean_b_i;
                     }
 
-                    if (cost < COLOR_DIST_EPS * cell_size) {
+                    if (cost < COLOR_DIST_EPS * cell_size) 
                         break :outer;
-                    }
                 }
             }
 
@@ -289,13 +287,11 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                 }
             }
 
-            for (a_pixels.items) |pos| {
+            for (a_pixels.items) |pos| 
                 self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel { .present = mean_a };
-            }
 
-            for (b_pixels.items) |pos| {
+            for (b_pixels.items) |pos| 
                 self.index(row * rows_scale + pos.r, col * cols_scale + pos.c).* = Pixel.absent;
-            }
 
             try self.bytes.appendSlice(&ansi.rgb(mean_a.r, mean_a.g, mean_a.b, ansi.Element.fg));
             try self.bytes.appendSlice(&ansi.rgb(mean_b.r, mean_b.g, mean_b.b, ansi.Element.bg));
@@ -304,7 +300,7 @@ pub fn TermGfx(comptime mode: GfxMode) type {
         pub fn render(self: *Self) !void {
             self.bytes.clearRetainingCapacity();
 
-            const start = try Instant.now();
+            const start = std.Io.Timestamp.now(self.io, .boot);
 
             for (0..self.bytes_size.rows) |row| {
                 for (0..self.bytes_size.cols) |col| {
@@ -327,9 +323,8 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                         },
 
                         .blocks => {
-                            if (!self.text) {
+                            if (!self.text) 
                                 try self.blend(row, col);
-                            }
 
                             sprite = getBlocks(self.indexPresent(row * rows_scale + 0, col * cols_scale + 0),
                                                self.indexPresent(row * rows_scale + 0, col * cols_scale + 1),
@@ -342,19 +337,18 @@ pub fn TermGfx(comptime mode: GfxMode) type {
                     _ = try std.unicode.utf8Encode(sprite, try self.bytes.addManyAsSlice(try std.unicode.utf8CodepointSequenceLength(sprite)));
                 }
 
-                if (self.text) {
+                if (self.text) 
                     try self.bytes.append('\n');
-                }
             }
 
-            const end = try Instant.now();
-            self.last_render_time = end.since(start) / std.time.ns_per_ms;
+            const end = std.Io.Timestamp.now(self.io, .boot);
+            self.last_render_time = start.durationTo(end).toMilliseconds();
 
-            if (!self.text) {
-                try self.file.writeAll(ansi.MOVE_CURSOR_TO_HOME);
-            }
+            if (!self.text) 
+                try self.file.writeStreamingAll(self.io, ansi.MOVE_CURSOR_TO_HOME);
 
-            try self.file.writeAll(self.bytes.items);
+            try term.getInput(self.io);
+            try self.file.writeStreamingAll(self.io, self.bytes.items);
         }
     };
 }

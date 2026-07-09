@@ -1,13 +1,11 @@
 const std = @import("std");
 
-const Instant = std.time.Instant;
-
 pub fn Timer(f: anytype) type {
     return struct {
         const Self = @This();
 
-        start: Instant,
-        ns_per_frame: u64,
+        start: std.Io.Timestamp,
+        ns_per_frame: i96,
 
         pub fn init(fps: u32) Self {
             return .{
@@ -16,14 +14,14 @@ pub fn Timer(f: anytype) type {
             };
         }
 
-        pub fn begin(self: *Self) !void {
-            self.start = try Instant.now();
+        pub fn begin(self: *Self, io: std.Io) !void {
+            self.start = .now(io, .boot);
         }
 
-        pub fn clock(self: *Self) !void {
+        pub fn clock(self: *Self, io: std.Io) !void {
             while (true) {
-                const end = try Instant.now();
-                const delta = end.since(self.start);
+                const end = std.Io.Timestamp.now(io, .boot);
+                const delta = self.start.durationTo(end).nanoseconds;
 
                 if (delta >= self.ns_per_frame) {
                     switch (@typeInfo(@TypeOf(f))) {
@@ -41,7 +39,7 @@ pub fn Timer(f: anytype) type {
                     break;
                 }
 
-                std.Thread.sleep((self.ns_per_frame - delta) / 2);
+                try std.Io.sleep(io, .fromNanoseconds(@divTrunc(self.ns_per_frame - delta, 2)), .boot);
             }
         }
     };

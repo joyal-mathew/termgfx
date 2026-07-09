@@ -40,18 +40,20 @@ pub fn rgb(red: u8, green: u8, blue: u8, elem: Element) [RGB_LEN]u8 {
     return buffer;
 }
 
-// pub const Event = union(enum) {
-//     key_press: u8,
-//     mouse_move: [2]u32,
-//     mouse_
-// }
+pub const Event = union(enum) {
+    key_press: u8,
+    mouse_move: [2]u32,
+};
 
-// pub const EventParser = struct {
-//     input: []const u8,
+pub const EventParser = struct {
+    input: []const u8,
+    i: usize = 0,
 
-//     pub fn init(input: []const u8) EventParser {
-//         return .{ .input = input };
-//     }
+    pub fn init(input: []const u8) EventParser {
+        return .{ .input = input };
+    }
 
-//     pub fn next(self: *EventParser) ?
-// }
+    pub fn next(self: *EventParser) ?Event {
+        _ = self;
+    }
+};

@@ -1,25 +1,30 @@
 const std = @import("std");
-const c = @import("c.zig").c;
+const c = @import("c");
 
-var handler_buf: [8]*const fn() void = undefined;
-var handlers: std.ArrayList(*const fn() void) = undefined;
-var is_init = false;
+const Handler = *const fn(std.Io) void;
+
+var buffer: [8]Handler = undefined;
+var state: ?struct {
+    handlers: std.ArrayList(Handler),
+    io: std.Io,
+} = null;
 
 fn sigintHandler(_: c_int) callconv(.c) void {
-    for (handlers.items) |f| {
-        f();
-    }
-
+    const state_unwrap = state.?;
+    for (state_unwrap.handlers.items) |f| 
+        f(state_unwrap.io);
+    
     std.process.exit(130);
 }
 
-pub fn init() void {
+pub fn init(io: std.Io) void {
     _ = c.signal(c.SIGINT, sigintHandler);
-    handlers = .initBuffer(&handler_buf);
-    is_init = true;
+    state = .{
+        .handlers = .initBuffer(&buffer),
+        .io = io,
+    };
 }
 
-pub fn addHandler(f: *const fn() void) !void {
-    if (!is_init) return error.SignalUninit;
-    try handlers.appendBounded(f);
+pub fn addHandler(f: Handler) !void {
+    try state.?.handlers.appendBounded(f);
 }
